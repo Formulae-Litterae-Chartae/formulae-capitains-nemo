@@ -15,8 +15,9 @@ from json import load
 import roman
 from copy import deepcopy
 
-NS = 'form_lit_chart-'
-CORP_MAP = {y['match']['collection']: x for x, y in AGGREGATIONS['corpus']['filters']['filters'].items()}
+from .Search import advanced_query_index, suggest_word_search, lem_highlight_to_text
+from .aggregations import AGGREGATIONS, COLLECTION_LABELS, NS
+CORP_MAP = COLLECTION_LABELS   # collection (with prefix) -> label, same as the old inverted dict
 
 
 def build_search_args(search_args: dict) -> dict:
@@ -167,19 +168,19 @@ def r_results():
         return redirect(url_for('InstanceNemo.r_index'))
     if unknown:
         flash(_('Unbekannte Sammlungen wurden bei der Suche ignoriert.'))
-    
     try:
-        g.corpora = [(CORP_MAP['form_lit_chart-' + x], x) for x in corps]
-    except KeyError as ke:
-        import traceback
-        last_line = traceback.format_exc().strip().splitlines()[-1]
-        current_app.logger.error("%s\tThis could be caused by a not updated corpus_agg in Search.py", last_line)
+        g.corpora = [(CORP_MAP[NS + x], x) for x in corps]
+    except KeyError:
+        missing = [x for x in corps if NS + x not in CORP_MAP]
+        current_app.logger.error("No entry in COLLECTION_LABELS (aggregations.py) for: %s", missing)
         if current_app.config['ES_EXCLUDE_COLLECTIONS']:
-            current_app.logger.error("There was a KeyError for {} and these collections will be excluded from the search: {}. " \
-            "This is only a temporary workaround.".format(corps, current_app.config['ES_EXCLUDE_COLLECTIONS']))
-            g.corpora = [(CORP_MAP['form_lit_chart-' + x], x) for x in [corpus_id for corpus_id in corps if corpus_id not in current_app.config['ES_EXCLUDE_COLLECTIONS']]]
+            current_app.logger.error("These collections will be excluded from the search: %s. "
+                                     "This is only a temporary workaround.",
+                                     current_app.config['ES_EXCLUDE_COLLECTIONS'])
+            g.corpora = [(CORP_MAP[NS + x], x) for x in corps
+                         if x not in current_app.config['ES_EXCLUDE_COLLECTIONS']]
         else:
-            raise ke
+            raise
     if not g.corpora:
         flash(_('Keine der gewählten Sammlungen ist derzeit durchsuchbar.'))
         return redirect(url_for('InstanceNemo.r_index'))
