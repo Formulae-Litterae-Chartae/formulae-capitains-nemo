@@ -124,19 +124,32 @@ def r_simple_search() -> redirect:
         return redirect(url_for('.r_results', source='simple', corpus='formulae+chartae', **data))
     return redirect(url_for('.r_results', source='simple', corpus=corpus, sort="urn", **data))
 
+def _valid_collections():
+    """All collection names the frontend may search."""
+    return (
+        {x['id'].split(':')[-1] for x in g.sub_colls['formulae_collection']}
+        | {x['id'].split(':')[-1] for x in g.sub_colls['other_collection']}
+        | {'elexicon'}
+    )
+
+
+def _es_indices(collections):
+    prefix = current_app.config.get('ES_INDEX_PREFIX', '')
+    return [f"{prefix}{c}" for c in collections]
+
 
 @bp.route("/results", methods=["GET"])
 def r_results():
     source = request.args.get('source', None)
     # This means that someone simply navigated to the /results page without any search parameters
-    if not source:
-        return redirect(url_for('InstanceNemo.r_index'))
+    if not source: return redirect(url_for('InstanceNemo.r_index'))
     template = 'search::search.html'
     posts_per_page = 10000
     page = 1
     corpus = request.args.get('corpus', '').split('+')
     if len(corpus) == 1:
         corpus = corpus[0].split(' ')
+    
     if 'elexicon' in corpus:
         corpus = ['elexicon']
         corps = ['elexicon']
@@ -148,6 +161,17 @@ def r_results():
         corps = sorted([x['id'].split(':')[-1] for x in g.sub_colls['other_collection']])
     else:
         corps = corpus
+
+    # accept 'form_lit_chart-flavigny' as well as 'flavigny'
+    # Temporary for debugging on 26.11.26
+    corps = [c[len('form_lit_chart-'):] if c.startswith('form_lit_chart-') else c for c in corps]
+
+    # Whitelist user input (plain collection names, no prefix)
+    valid = _valid_collections()
+    corps = [c for c in corps if c in valid]
+    if not corps:
+        return redirect(url_for('InstanceNemo.r_index'))  # or render an empty result page
+    
     try:
         g.corpora = [(CORP_MAP['form_lit_chart-' + x], x) for x in corps]
     except KeyError as ke:
@@ -160,6 +184,8 @@ def r_results():
             g.corpora = [(CORP_MAP['form_lit_chart-' + x], x) for x in [corpus_id for corpus_id in corps if corpus_id not in current_app.config['ES_EXCLUDE_COLLECTIONS']]]
         else:
             raise ke
+    # Build index names from what is actually searched
+    #indices = _es_indices([x for _, x in g.corpora])
     g.form_parts = []
     # if request.args.get('formulaic_parts'):
     #     g.form_parts = [(x, FORM_PARTS[x]) for x in request.args.get('formulaic_parts', '').split('+')]
@@ -200,7 +226,8 @@ def r_results():
                              month_end=int(search_args.get('month_end')) if search_args.get('month_end') else 0,
                              day_end=int(search_args.get('day_end')) if search_args.get('day_end') else 0,
                              date_plus_minus=int(search_args.get("date_plus_minus")) if search_args.get('date_plus_minus') else 0,
-                             corpus=corpus,
+                             #corpus=corpus,
+                             corpus=[x for _, x in g.corpora],
                              exclusive_date_range=search_args.get('exclusive_date_range', "False"),
                              composition_place=search_args.get('composition_place', ''),
                              sort=search_args.get('sort', 'urn'),
@@ -212,10 +239,13 @@ def r_results():
                              query_dict=query_dict,
                              bool_operator=search_args.get('bool_operator', 'must')
                              )
+    #Temporary
+    current_app.logger.debug("corps=%s corpus=%s g.corpora=%s", corps, corpus, g.corpora)
+    #current_app.logger.debug("prefix=%r corps=%s indices=%s", current_app.config.get('ES_INDEX_PREFIX'), corps, indices)
     posts, total, aggs, g.previous_search = advanced_query_index(**final_search_args)
     old_search_args = {k: v for k, v in request.args.items()}
     old_search_args.pop('page', None)
-    old_search_args['corpus'] = '+'.join(corpus)
+    #old_search_args['corpus'] = '+'.join(corpus)
     if 'special_days' in search_args:
         old_search_args['special_days'] = '+'.join(special_days)
     old_search_args.pop('old_search', None)

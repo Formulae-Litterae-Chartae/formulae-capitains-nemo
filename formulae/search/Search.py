@@ -26,6 +26,7 @@ corpus_agg = {'filters': {'filters': {'<b>Angers</b>: Angers': {'match': {'colle
                                       "<b>Anjou</b>: Archives d’Anjou": {'match': {'collection': 'form_lit_chart-anjou_archives'}},
                                       "<b>Anjou</b>: Chroniques des comtes d’Anjou": {'match': {'collection': 'form_lit_chart-anjou_comtes_chroniques'}},
                                       '<b>Auvergne</b>: Auvergne': {'match': {'collection': 'form_lit_chart-auvergne'}},
+                                      '<b>Bignon</b>: Bignon': {'match': {'collection': 'form_lit_chart-bignon'}},
                                       '<b>Bourges</b>: Bourges': {'match': {'collection': 'form_lit_chart-bourges'}},
                                       '<b>Catalunya</b>: Katalonien': {'match': {'collection': 'form_lit_chart-katalonien'}},
                                       '<b>Chartae Latinae</b>: Chartae Latinae X': {'match': {'collection': 'form_lit_chart-chartae_latinae_x'}},
@@ -119,6 +120,33 @@ AGGREGATIONS = {'range': range_agg,
                              }}}
 HITS_TO_READER = 10000
 LEMMA_INDICES = {'normal': ['lemmas'], 'auto': ['autocomplete_lemmas']}
+
+######################################################################
+NS = 'form_lit_chart-'
+# group names the old code accepted -> alias to query in the old / new scheme
+LEGACY_GROUPS = {'all': 'form_lit_chart', 'form_lit_chart': 'form_lit_chart',
+                 'formulae': 'formulae', 'chartae': 'chartae'}
+NEW_GROUPS = {'all': NS + 'all', 'form_lit_chart': NS + 'all',
+              'formulae': NS + 'formulae_collection', 'chartae': NS + 'chartae_collection'}
+
+
+def resolve_indices(names: List[str]) -> List[str]:
+    """Map plain collection names (or legacy group names) to the aliases to query.
+
+    ES_INDEX_PREFIX unset -> 'flavigny', 'formulae', 'form_lit_chart'
+    ES_INDEX_PREFIX set   -> 'form_lit_chart-flavigny', 'form_lit_chart-formulae_collection', 'form_lit_chart-all'
+    """
+    new_scheme = bool(current_app.config.get('ES_INDEX_PREFIX', ''))
+    groups = NEW_GROUPS if new_scheme else LEGACY_GROUPS
+    resolved = []
+    for n in names:
+        n = n[len(NS):] if n.startswith(NS) else n
+        if not re.fullmatch(r'\w+', n):   # drops '*', ',', '-x', ':' etc. from user input
+            continue
+        resolved.append(groups.get(n, NS + n if new_scheme else n))
+    return list(dict.fromkeys(resolved))
+######################################################################
+
 
 
 def check_open_texts(hit_id):
@@ -450,6 +478,9 @@ def advanced_query_index(corpus: list = None,
                                             int,
                                             dict,
                                             List[Dict[str, Union[str, List[str]]]]]:
+    #Temporary
+    current_app.logger.debug("advanced_query_index corpus=%r source=%r query_dict=%r", corpus, source, query_dict)
+    
     # all parts of the query should be appended to the 'must' list. This assumes AND and not OR at the highest level
     if not current_app.elasticsearch:
         return [], 0, {}, []
@@ -469,8 +500,13 @@ def advanced_query_index(corpus: list = None,
                                                                'encoder': 'html'}})
     if 'q_1' not in query_dict and source == 'simple':
         return [], 0, {}, []
-    if corpus is None or not any(corpus) or corpus in [['all'], 'all']:
-        corpus = ['form_lit_chart']
+    names = corpus.split() if isinstance(corpus, str) else list(corpus or [])
+    names = [n[len(NS):] if n.startswith(NS) else n for n in names if n]
+    is_elexicon = 'elexicon' in names
+    corpus = resolve_indices(['elexicon'] if is_elexicon else (names or ['all']))
+    current_app.logger.debug("resolved: is_elexicon=%s corpus=%s es_client=%s", is_elexicon, corpus, bool(current_app.elasticsearch))
+    if not corpus:
+        return [], 0, {}, []   # an empty index list would search ALL indices
     if special_days is None:
         special_days = []
     search_highlight = set()
@@ -488,13 +524,13 @@ def advanced_query_index(corpus: list = None,
         second = 'w|uu|vu|uv|vv'
         third = '|[' + m.group(2) + m.group(3) + ']'
         return '(' + ''.join([first, second, third]) + ')'
-    if 'elexicon' in corpus:
+    if is_elexicon:
         elex_search = deepcopy(base_body_template)
         elex_search['highlight'] = {'fields': {'text': {}},
                                     'pre_tags': [PRE_TAGS],
                                     'post_tags': [POST_TAGS],
                                     'encoder': 'html'}
-        corpus = ['elexicon']
+        
         clauses = []
         for query_key, query_vals in query_dict.items():
             query_clauses = []
@@ -757,7 +793,7 @@ def advanced_query_index(corpus: list = None,
                 'regest_sents': [],
                 'highlight': hit['highlight']}
                for hit in search[0]['hits']['hits']]
-    elif corpus == ['elexicon']:
+    elif is_elexicon:
         def sort_lexicon(d):
             keywords = set(re.sub(r'[{}]'.format(punctuation), ' ',
                                   ' '.join([d['info']['title'], d['info']['keywords']]).lower()).split())
@@ -827,6 +863,7 @@ def advanced_query_index(corpus: list = None,
         fake.save_ids([{"id": x['id']} for x in ids])
         fake.save_response(search)
         fake.save_aggs(aggregations)
+    current_app.logger.debug("returning %d ids, first=%s", len(ids), ids[:1] and ids[0]['id'])
     return ids, len(ids), aggregations, prev_search
 
 
