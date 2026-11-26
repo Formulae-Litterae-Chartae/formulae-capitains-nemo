@@ -118,7 +118,7 @@ decides which collections are listed:
    * - ``chartae``
      - ``other_collection`` (sorted)
    * - anything else
-     - the given IDs, used as they are
+     - the given IDs; unknown IDs are dropped (see below)
 
 The members of each group are defined in the Capitains metadata files
 under ``data/``. For ``corpus=formulae``, the members of
@@ -135,10 +135,19 @@ under ``data/``. For ``corpus=formulae``, the members of
 The last segment of each URN (``andecavensis``, ``auvergne``, ...)
 becomes an entry in ``corps``.
 
-Every ID in ``corps`` is mapped through ``CORP_MAP['form_lit_chart-<id>']``
-to build ``g.corpora``. If an ID is missing, a ``KeyError`` is logged.
-Collections listed in ``ES_EXCLUDE_COLLECTIONS`` are then dropped as a
-temporary workaround; if that setting is empty, the error is re-raised.
+The IDs in ``corps`` are then checked in two steps:
+
+1. **Whitelist.** Every ID must belong to ``formulae_collection`` or
+   ``other_collection`` (or be ``elexicon``). Unknown IDs are dropped and
+   the user sees a message. If no ID is left, a message is flashed and
+   the user is redirected to ``InstanceNemo.r_index``.
+2. **Mapping to labels.** Every remaining ID is looked up in ``CORP_MAP``
+   (``COLLECTION_LABELS`` in ``aggregations.py``) to build ``g.corpora``.
+   If an ID has no entry, the log names the missing collections.
+   Collections listed in ``ES_EXCLUDE_COLLECTIONS`` are then dropped as
+   a temporary workaround, and the user is told which ones. If that
+   setting is empty, the error is re-raised. If no collection is left,
+   a message is flashed and the user is redirected.
 
 .. note::
 
@@ -148,32 +157,22 @@ temporary workaround; if that setting is empty, the error is re-raised.
 
 .. important::
 
-   The expanded list ``corps`` is used only for ``g.corpora`` and the
-   stored search arguments. The search itself receives the *unexpanded*
-   ``corpus`` list (for example ``['formulae']``) and passes it directly
-   as the ``index`` argument of the Elasticsearch calls in
-   :py:func:`advanced_query_index`. If ``corpus`` is empty or ``all``, it
-   is replaced by ``['form_lit_chart']``. The values ``formulae``,
-   ``chartae`` and ``form_lit_chart`` therefore have to exist as
-   Elasticsearch aliases.
+   The search receives ``corps_searched``: the plain IDs of the
+   collections that passed the checks above. For ``corpus=formulae``
+   this is every member of ``formulae_collection``.
+   :py:func:`advanced_query_index` turns them into index or alias names
+   with ``resolve_indices`` (see :ref:`es-indices`). The group names
+   ``formulae``, ``chartae`` and ``form_lit_chart`` are no longer sent
+   to Elasticsearch by this route.
 
 .. note::
 
-   ``formulae``, ``chartae`` and ``form_lit_chart`` are Elasticsearch
-   aliases created by ``rebuild_elasticsearch_from_xml.py``. The script:
-
-   * builds ``coll_type.json`` by walking
-     ``data/display_formulae/__capitains__.xml`` (every text group found
-     is mapped to ``formulae``),
-   * indexes each text into a versioned index ``form_lit_chart-<id>_vN``,
-   * puts three aliases on it: ``<id>``, the type from ``coll_type``
-     (``formulae``, ``elexicon`` or, as a fallback, ``chartae``) and
-     ``form_lit_chart``.
-
-   A collection missing from ``coll_type`` silently becomes part of
+   The aliases are created by ``rebuild_elasticsearch_from_xml.py``;
+   see :ref:`es-indices` for their names and for the script. A
+   collection missing from ``coll_type`` silently becomes part of
    ``chartae``. The index must be rebuilt after changes to the Capitains
-   files. ``CORP_MAP`` and ``corpus_agg`` only affect the displayed
-   corpus list and the aggregation buckets, not which indices are
+   files. ``CORP_MAP`` and ``corpus_agg`` are both derived from
+   ``COLLECTION_LABELS``. A collection without an entry cannot be
    searched.
 
 3. Building the query dictionary
@@ -277,8 +276,9 @@ first, and ``should`` keeps all hits.
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 Unless ``old_search=True``, the request arguments are saved in
-``g.previous_search_args`` (``corpus`` is replaced by the expanded list
-of collection IDs) and the aggregations in ``g.previous_aggregations``.
+``g.previous_search_args`` (``corpus`` is replaced by the plain IDs of the collections that were
+searched, joined with ``+``. They must stay unprefixed, because the PDF
+download looks them up in ``CORP_MAP``.) and the aggregations in ``g.previous_aggregations``.
 
 6. Lemma lookup
 ^^^^^^^^^^^^^^^
@@ -357,15 +357,17 @@ Differences from example 1
 ``['formulae', 'chartae']``. This exact list is one of the "all
 collections" cases, so ``corps`` contains the members of
 ``formulae_collection`` followed by the sorted members of
-``other_collection``. The search itself receives the unexpanded list
-and passes it as ``index=['formulae', 'chartae']`` to Elasticsearch,
-which searches both aliases.
+``other_collection``. The search receives this expanded list. With
+``ES_INDEX_PREFIX`` empty, the index argument is the list of the
+per-collection aliases (``['andecavensis', 'anjou_archives', ...]``);
+with the prefix set it is ``['form_lit_chart-andecavensis', ...]``.
 
 .. warning::
 
    The comparison is order-sensitive. ``chartae+formulae`` does not
-   match the special case and is treated as a list of collection IDs,
-   which do not exist in ``CORP_MAP``.
+   match the special case and is treated as a list of collection IDs.
+   Neither is a collection, so both are dropped as unknown and the user
+   is redirected to the index page with a message.
 
 **No search ID.** ``search_id`` is empty, so no ``search_progress_...``
 ID is used.
@@ -698,3 +700,5 @@ Effect on the search
 
 
 .. include:: search-function-lem-to-lem.rst
+
+.. include:: search-function-elasticsearch.rst

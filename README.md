@@ -14,8 +14,12 @@ This is the class extension "NemoFormulae" for [flask_nemo](https://github.com/C
 ## Release notes
 | Version | Note | Migration needed? |
 | ---| --- | --- |
+| [v1.3](https://github.com/Formulae-Litterae-Chartae/formulae-capitains-nemo/releases/tag/v1.3) | [Release Note for v1.3](#v1.3) | - |
 | [v1.2](https://github.com/Formulae-Litterae-Chartae/formulae-capitains-nemo/releases/tag/v1.2) | [Release Note for v1.2](#v1.2) | [migrations/v1-2-admin-users](https://formulae-litterae-chartae.github.io/formulae-capitains-nemo/migrations/v1-2-admin-users.html)
 
+
+### Version 1.3 <a name="v1.3"></a>
+New search functionality.
 
 ### Version 1.2.0 <a name="v1.2"></a>
 Version 1.2.0 introduces graphical user account administration with Flask-Admin.
