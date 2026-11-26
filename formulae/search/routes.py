@@ -15,7 +15,7 @@ from json import load
 import roman
 from copy import deepcopy
 
-
+NS = 'form_lit_chart-'
 CORP_MAP = {y['match']['collection']: x for x, y in AGGREGATIONS['corpus']['filters']['filters'].items()}
 
 
@@ -133,11 +133,6 @@ def _valid_collections():
     )
 
 
-def _es_indices(collections):
-    prefix = current_app.config.get('ES_INDEX_PREFIX', '')
-    return [f"{prefix}{c}" for c in collections]
-
-
 @bp.route("/results", methods=["GET"])
 def r_results():
     source = request.args.get('source', None)
@@ -162,15 +157,16 @@ def r_results():
     else:
         corps = corpus
 
-    # accept 'form_lit_chart-flavigny' as well as 'flavigny'
-    # Temporary for debugging on 26.11.26
-    corps = [c[len('form_lit_chart-'):] if c.startswith('form_lit_chart-') else c for c in corps]
 
     # Whitelist user input (plain collection names, no prefix)
     valid = _valid_collections()
+    unknown = [c for c in corps if c not in valid]
     corps = [c for c in corps if c in valid]
     if not corps:
-        return redirect(url_for('InstanceNemo.r_index'))  # or render an empty result page
+        flash(_('Die gewählten Sammlungen sind unbekannt. Bitte wählen Sie mindestens eine Sammlung aus.'))
+        return redirect(url_for('InstanceNemo.r_index'))
+    if unknown:
+        flash(_('Unbekannte Sammlungen wurden bei der Suche ignoriert.'))
     
     try:
         g.corpora = [(CORP_MAP['form_lit_chart-' + x], x) for x in corps]
@@ -184,8 +180,14 @@ def r_results():
             g.corpora = [(CORP_MAP['form_lit_chart-' + x], x) for x in [corpus_id for corpus_id in corps if corpus_id not in current_app.config['ES_EXCLUDE_COLLECTIONS']]]
         else:
             raise ke
-    # Build index names from what is actually searched
-    #indices = _es_indices([x for _, x in g.corpora])
+    if not g.corpora:
+        flash(_('Keine der gewählten Sammlungen ist derzeit durchsuchbar.'))
+        return redirect(url_for('InstanceNemo.r_index'))
+
+    corps_searched = [x for _, x in g.corpora]
+    excluded = [c for c in corps if c not in corps_searched]
+    if excluded:
+        flash(_('Folgende Sammlungen sind derzeit nicht durchsuchbar und wurden ausgelassen: ') + ', '.join(excluded))
     g.form_parts = []
     # if request.args.get('formulaic_parts'):
     #     g.form_parts = [(x, FORM_PARTS[x]) for x in request.args.get('formulaic_parts', '').split('+')]
@@ -226,8 +228,7 @@ def r_results():
                              month_end=int(search_args.get('month_end')) if search_args.get('month_end') else 0,
                              day_end=int(search_args.get('day_end')) if search_args.get('day_end') else 0,
                              date_plus_minus=int(search_args.get("date_plus_minus")) if search_args.get('date_plus_minus') else 0,
-                             #corpus=corpus,
-                             corpus=[x for _, x in g.corpora],
+                             corpus=corps_searched,
                              exclusive_date_range=search_args.get('exclusive_date_range', "False"),
                              composition_place=search_args.get('composition_place', ''),
                              sort=search_args.get('sort', 'urn'),
@@ -239,20 +240,17 @@ def r_results():
                              query_dict=query_dict,
                              bool_operator=search_args.get('bool_operator', 'must')
                              )
-    #Temporary
-    current_app.logger.debug("corps=%s corpus=%s g.corpora=%s", corps, corpus, g.corpora)
-    #current_app.logger.debug("prefix=%r corps=%s indices=%s", current_app.config.get('ES_INDEX_PREFIX'), corps, indices)
+
     posts, total, aggs, g.previous_search = advanced_query_index(**final_search_args)
     old_search_args = {k: v for k, v in request.args.items()}
     old_search_args.pop('page', None)
-    #old_search_args['corpus'] = '+'.join(corpus)
     if 'special_days' in search_args:
         old_search_args['special_days'] = '+'.join(special_days)
     old_search_args.pop('old_search', None)
     if old_search is False:
         g.previous_search_args = old_search_args
         g.previous_aggregations = aggs
-        g.previous_search_args['corpus'] = '+'.join(corps)
+        g.previous_search_args['corpus'] = '+'.join(corps_searched)
     inf_to_lemmas = {q_term: list() for q_term in final_search_args['query_dict']}
     for k, v in sorted(final_search_args['query_dict'].items()):
         if v['search_field'] != 'lemmas':
@@ -373,6 +371,11 @@ def r_search_docs():
 def word_search_suggester(qSource: str):
     # This needs to be brought into line with the new args for search.Search
     search_args = build_search_args({x: y for x, y in request.args.items()})
+    # whitelist the corpus: only known collections and group names reach Search.py
+    groups = {'all', 'formulae', 'chartae', 'form_lit_chart'}
+    allowed = _valid_collections() | groups
+    cleaned = [c[len(NS):] if c.startswith(NS) else c for c in search_args['corpus'].replace('+', ' ').split()]
+    search_args['corpus'] = ' '.join(c for c in cleaned if c in allowed) or 'all'
     search_args['qSource'] = qSource
     for month_arg in ['month', 'month_start', 'month_end']:
         if month_arg in search_args:

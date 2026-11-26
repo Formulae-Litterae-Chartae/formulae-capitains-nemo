@@ -123,6 +123,7 @@ LEMMA_INDICES = {'normal': ['lemmas'], 'auto': ['autocomplete_lemmas']}
 
 ######################################################################
 NS = 'form_lit_chart-'
+RESERVED = {'backup'}
 # group names the old code accepted -> alias to query in the old / new scheme
 LEGACY_GROUPS = {'all': 'form_lit_chart', 'form_lit_chart': 'form_lit_chart',
                  'formulae': 'formulae', 'chartae': 'chartae'}
@@ -141,7 +142,7 @@ def resolve_indices(names: List[str]) -> List[str]:
     resolved = []
     for n in names:
         n = n[len(NS):] if n.startswith(NS) else n
-        if not re.fullmatch(r'\w+', n):   # drops '*', ',', '-x', ':' etc. from user input
+        if n in RESERVED or not re.fullmatch(r'\w+', n):   # drops 'backup', '*', ',', '-x', ':' from user input
             continue
         resolved.append(groups.get(n, NS + n if new_scheme else n))
     return list(dict.fromkeys(resolved))
@@ -478,8 +479,6 @@ def advanced_query_index(corpus: list = None,
                                             int,
                                             dict,
                                             List[Dict[str, Union[str, List[str]]]]]:
-    #Temporary
-    current_app.logger.debug("advanced_query_index corpus=%r source=%r query_dict=%r", corpus, source, query_dict)
     
     # all parts of the query should be appended to the 'must' list. This assumes AND and not OR at the highest level
     if not current_app.elasticsearch:
@@ -504,7 +503,6 @@ def advanced_query_index(corpus: list = None,
     names = [n[len(NS):] if n.startswith(NS) else n for n in names if n]
     is_elexicon = 'elexicon' in names
     corpus = resolve_indices(['elexicon'] if is_elexicon else (names or ['all']))
-    current_app.logger.debug("resolved: is_elexicon=%s corpus=%s es_client=%s", is_elexicon, corpus, bool(current_app.elasticsearch))
     if not corpus:
         return [], 0, {}, []   # an empty index list would search ALL indices
     if special_days is None:
