@@ -16,7 +16,7 @@ class Config(object):
     ES_API_KEY = os.environ.get('ES_API_KEY', '')
     ES_VERIFY_CERTS = os.environ.get('ES_VERIFY_CERTS').lower()=="true" if os.environ.get('ES_VERIFY_CERTS') else False
     ES_EXCLUDE_COLLECTIONS = os.environ.get('ES_EXCLUDE_COLLECTIONS').split(';') if os.environ.get('ES_EXCLUDE_COLLECTIONS') else False
-
+    ES_INDEX_PREFIX="form_lit_chart-"
     LANGUAGES = ['en', 'de', 'fr']
     BABEL_DEFAULT_LOCALE = 'de'
     CORPUS_FOLDERS = os.environ.get('CORPUS_FOLDERS').split(';') if os.environ.get('CORPUS_FOLDERS') else ["../formulae-corpora/"]
